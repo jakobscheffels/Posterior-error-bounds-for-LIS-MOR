@@ -44,8 +44,9 @@ S_obs=chol(gamma_obs,"lower");
 [delta,V,W,~] = calculateLISBasis();
 %[~,state_samples]=gen_samples(100);
 %save LIS_Basis_Beam.mat V W K mu_f state_samples
-[Q,~]=qr(gamma_prior_f);
-P = Q*Q';
+[u,s,v]=svd(gamma_prior_f);
+t = rank(gamma_prior_f);
+P = u(:,1:t)*u(:,1:t)';
 P_bot = eye(size(P))-P;
 
 %% Mean samples
@@ -104,6 +105,8 @@ for i=1:m
             norm(Omega(:,i+1:end)*Omega(:,i+1:end)'*(S_obs\C)*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2)+...
             norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2);
         b_OLR(i)=norm(sqrt(Delta(i+1:end,i+1:end)'*Delta(i+1:end,i+1:end)),2);
+    else
+        b_ROM(i)=norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2);
     end
 
 end
@@ -170,7 +173,7 @@ semilogy(delta,"LineWidth",2)
 set(gca,"FontSize",20)
 title("Singular values $\delta_i$","Interpreter","latex","FontSize",28)
 xlabel("$i$","Interpreter","latex")
-axis([1 10 1e-15 1e2])
+axis([1 10 1e-16 1e2])
 yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
 
 nexttile;
@@ -180,7 +183,7 @@ hold on
 semilogy(b_OLR,"o","Color",OLR_color,"LineWidth",2)
 semilogy(HessErr_ROM,"Color",ROM_color,"LineWidth",2)
 semilogy(HessErr_OLR,"Color",OLR_color,"LineWidth",2)
-axis([1 10 1e-15 1e2])
+axis([1 10 1e-16 1e2])
 yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
 title("$S_{\mathrm{obs}}^{-1}(G-\hat{G}(r))S_{\mathrm{pr}}$ error and bound","Interpreter","latex","FontSize",28)
 legend("ROM bound","OLR bound","ROM","OLR","Interpreter","Latex","Location","southwest")

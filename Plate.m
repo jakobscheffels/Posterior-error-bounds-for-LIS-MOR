@@ -60,16 +60,12 @@ L = chol(B,"lower");
 z=randn(nSegments,1);
 q_realization = mu+L*z;
 
-mu_F = zeros(ndof,1);
-F = zeros(ndof,1);
-
-q_POD = mu+L*randn(nSegments,10);
-F_POD = zeros(ndof,10);
-
-N_rep = 200;
+N_rep = 1;
 q_mean = mu+L*randn(nSegments,N_rep);
 F_mean = zeros(ndof,N_rep);
 
+F = zeros(size(F_mean));
+mu_f = zeros(ndof,1);
 
 for i=1:nSegments
     node_left = top_nodes(i);
@@ -80,15 +76,12 @@ for i=1:nSegments
     F(dofs_top(2*i))=F(dofs_top(2*i))+f_local(1);
     F(dofs_top(2*(i+1)))=F(dofs_top(2*(i+1)))+f_local(2);
 
-    f_local = q_POD(i,:).*L_seg/2 .* [1;1];
-    F_POD(dofs_top(2*i),:)=F_POD(dofs_top(2*i),:)+f_local(1,:);
-    F_POD(dofs_top(2*(i+1)),:)=F_POD(dofs_top(2*(i+1)),:)+f_local(2,:);
-
+   
     f_local = q_mean(i,:).*L_seg/2.*[1;1];
     F_mean(dofs_top(2*i),:)=F_mean(dofs_top(2*i),:)+f_local(1,:);
     F_mean(dofs_top(2*(i+1)),:)=F_mean(dofs_top(2*(i+1)),:)+f_local(2,:);
 end
-mu_F(dofs_topY)=mu_q;
+mu_f(dofs_topY)=mu_q;
 % for plotting
 F_full = F;
 
@@ -96,7 +89,7 @@ F_full = F;
 %% IP Parameters
 num_col = 2;
 num_rows = 3;
-gamma_obs = 1e-4;
+gamma_obs = 2e-4;
 
 m = num_col*num_rows;
 m=6;
@@ -142,12 +135,12 @@ S_q = chol(gamma_prior_q,"lower");
 S_pr = zeros(ndof,size(S_q,1));
 S_pr (dofs_topY(1:end-1),:)=L_seg/2.*S_q;
 S_pr(dofs_topY(2:end),:) =S_pr(dofs_topY(2:end),:)+L_seg/2.*S_q;
-gamma_prior = zeros(ndof,ndof);
-gamma_prior(dofs_topY(1:end-1),dofs_topY(1:end-1))=L_seg/2.*gamma_prior_q;
-gamma_prior(dofs_topY(2:end),dofs_topY(2:end))=gamma_prior(dofs_topY(2:end),dofs_topY(2:end))+L_seg/2.*gamma_prior_q;
-gamma_prior_full = gamma_prior;
-gamma_prior(dofs_bottom,:)=[];
-gamma_prior(:,dofs_bottom)=[];
+gamma_prior_f = zeros(ndof,ndof);
+gamma_prior_f(dofs_topY(1:end-1),dofs_topY(1:end-1))=L_seg/2.*gamma_prior_q;
+gamma_prior_f(dofs_topY(2:end),dofs_topY(2:end))=gamma_prior_f(dofs_topY(2:end),dofs_topY(2:end))+L_seg/2.*gamma_prior_q;
+gamma_prior_full = gamma_prior_f;
+gamma_prior_f(dofs_bottom,:)=[];
+gamma_prior_f(:,dofs_bottom)=[];
 S_pr (dofs_bottom,:)=[];
 
 %m_pos = randi(nodes,m,1);
@@ -192,15 +185,13 @@ end
 K(dofs_bottom,:)=[];
 K(:,dofs_bottom)=[];
 F(dofs_bottom)=[];
-mu_F(dofs_bottom)=[];
-
-F_POD(dofs_bottom,:)=[];
+mu_f(dofs_bottom)=[];
 F_mean(dofs_bottom,:)=[];
 
 G = K\C';
 G = G';
 
-gamma_pos = gamma_prior-gamma_prior*G'*((G*gamma_prior*G'+gamma_obs)\G)*gamma_prior';
+gamma_pos = gamma_prior_f-gamma_prior_f*G'*((G*gamma_prior_f*G'+gamma_obs)\G)*gamma_prior_f';
 
 %% --- Solve ---
 U = K\F;
@@ -209,7 +200,7 @@ G=C/K;
 
 Y_mean = G*F_mean+S_obs*randn(m,N_rep);
 
-mu_pos = mu_F+ gamma_pos*G'*(gamma_obs\(Y-G*mu_F));
+mu_pos = mu_f+ gamma_pos*G'*(gamma_obs\(Y-G*mu_f));
 
 U_full = zeros(ndof,1);
 freeDofs = (1:1:ndof)';
@@ -222,16 +213,22 @@ top_v_free = intersect(freeDofs,dofs_topY);
 
 %% Approximations 
 
-[psi,~,~]=svd(K\F_POD);
 
-[phi,delta,nu]=svd((S_obs\G)*S_pr);
+[Omega,Delta,Phi]=svd((S_obs\G)*S_pr);
 %delta=diag(delta);
 %V = K*C'*((C*C')\S_obs)*phi(:,1:m)*delta(1:m,1:m);
-V = S_pr*nu(:,1:m);
-V_St = C'*((C*C')\S_obs)*phi(:,1:m);
-W = G'*((S_obs\phi(:,1:m))/delta(1:m,1:m));
+V = S_pr*Phi(:,1:m);
+W = G'*((S_obs\Omega(:,1:m))/Delta(1:m,1:m));
 %V = gamma_prior*W;
-delta = diag(delta);
+delta = diag(Delta);
+
+[u,s,v]=svd(gamma_prior_f);
+t = rank(gamma_prior_f);
+P = u(:,1:t)*u(:,1:t)';
+P = eye(size(P));
+P_bot = eye(size(P))-P;
+
+W = P*W;
 
 % OLR
 d_f_Sp = zeros(1,m);
@@ -240,253 +237,207 @@ p_OLR = zeros(1,m);
 for r=1:m
     G_r = G*V(:,1:r)*W(:,1:r)';
     G_OLR_cell{r}=G_r;
-    gamma_pos_Sp = gamma_prior-gamma_prior*G_r'*((G_r*gamma_prior*G_r'+gamma_obs)\G_r)*gamma_prior';
-    d_f_Sp(r)=foerstnerDistance(gamma_pos_Sp,gamma_pos,W);
-    p_OLR(r)=norm(gamma_pos-gamma_pos_Sp,2);
+    gamma_pos_OLR{r} = gamma_prior_f-gamma_prior_f*G_r'*((G_r*gamma_prior_f*G_r'+gamma_obs)\G_r)*gamma_prior_f';
+    d_f_Sp(r)=foerstnerDistance(gamma_pos_OLR{r},gamma_pos,W);
+    p_OLR(r)=norm(gamma_pos-gamma_pos_OLR{r},2);
 end
 
 % LIS
-d_f_LIS = zeros(1,m);
-p_LIS = zeros(1,m);
-pHessLIS = eps.*ones(1,m);
-bound_LIS = eps.*ones(1,m);
-C_LIS = zeros(1,m);
+d_f_ROM = zeros(1,m);
+p_ROM = zeros(1,m);
+pHessROM = eps.*ones(1,m);
+bound_ROM = eps.*ones(1,m);
+C1_ROM = zeros(1,m);
+b_ROM = zeros(1,m);
+b_OLR = zeros(1,m);
 for r=1:m
     K_hat = W(:,1:r)'*K*V(:,1:r);
     G_hat = C*V(:,1:r)*(K_hat\W(:,1:r)');
-    G_LIS_cell{r}=G_hat;
-    gamma_pos_LIS = gamma_prior-gamma_prior*G_hat'*((G_hat*gamma_prior*G_hat'+gamma_obs)\G_hat)*gamma_prior';
-    d_f_LIS(r)=foerstnerDistance(gamma_pos_LIS,gamma_pos,W);
-    p_LIS(r)=norm(gamma_pos_LIS-gamma_pos,2);
-    pHessLIS(r)=norm((S_obs\(G-G_hat))*S_pr,2);
-    if r<m
-        R = phi(:,1:r)'*(S_obs\C)*V(:,1:r);
-        bound_LIS(r)=delta(r+1)+norm((phi(:,1:r)-(S_obs\C)*(V(:,1:r)/R))*diag(delta(1:r)),2);
+    G_ROM_cell{r}=G_hat;
+    gamma_pos_ROM{r} = gamma_prior_f-gamma_prior_f*G_hat'*((G_hat*gamma_prior_f*G_hat'+gamma_obs)\G_hat)*gamma_prior_f';
+    d_f_ROM(r)=foerstnerDistance(gamma_pos_ROM{r},gamma_pos,W);
+    p_ROM(r)=norm(gamma_pos_ROM{r}-gamma_pos,2);
+    %% Error constants
+    G_hat=G_ROM_cell{r};
+    HessErr_ROM(r)=norm((S_obs\(G-G_hat))*S_pr,2);
+    
+    preHess = (S_obs\G)*S_pr;
+    preHessROM = (S_obs\G_hat)*S_pr;
+    preHessOLR = (S_obs\G_OLR_cell{r})*S_pr;
+    i=r;
+    HessErr_OLR(r)= norm(preHess-preHessOLR,2);
+    norm_hess = norm(preHess,2);
+    norm_hess_ROM = norm(preHessROM,2);
+    norm_hess_OLR = norm(preHessOLR,2);
+
+    R = sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i))*W(:,1:i)'*K*V(:,1:i);
+
+    C1_ROM(i) = norm(S_pr,2)^2*(norm((eye(m)+preHess*preHess')\preHess,2)+ ...
+    norm_hess_ROM*norm_hess*(norm_hess_ROM+norm_hess) ...
+    +norm((eye(m)+preHessROM*preHessROM')\preHessROM,2));
+    C1_OLR(i) = norm(S_pr,2)^2*(norm((eye(m)+preHess*preHess')\preHess,2)+ ...
+    norm_hess_OLR*norm_hess*(norm_hess_OLR+norm_hess) ...
+    +norm((eye(m)+preHessOLR*preHessOLR')\preHessOLR,2));
+    if i<m
+        b_ROM(i)=norm(sqrt(Delta(i+1:end,i+1:end)'*Delta(i+1:end,i+1:end)),2)+...
+            norm(Omega(:,i+1:end)*Omega(:,i+1:end)'*(S_obs\C)*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2)+...
+            norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2);
+        b_OLR(i)=norm(sqrt(Delta(i+1:end,i+1:end)'*Delta(i+1:end,i+1:end)),2);
+    else
+        
+        %b_ROM(i)=max(eps,norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2));
+        %b_ROM(i)=eps;
     end
-    C_LIS(r)=norm(S_pr,2)^2*(norm(((eye(m)+(S_obs\G)*gamma_prior*(G'/S_obs))\(S_obs\G)*S_pr),2) ...
-        +norm((S_obs\G_hat)*S_pr,2)*norm((S_obs\G)*S_pr,2)*(norm((S_obs\G)*S_pr,2)+norm((S_obs\G_hat)*S_pr,2)) ...
-        +norm(((eye(m)+(S_obs\G_hat)*gamma_prior*(G_hat'/S_obs))\(S_obs\G_hat)*S_pr),2));
 end
 
-d_f_Sta = zeros(1,m);
-for r=1:m
-    K_hat = W(:,1:r)'*K*V_St(:,1:r);
-    G_hat = C*V_St(:,1:r)*(K_hat\W(:,1:r)');
-    G_Sta_cell{r}=G_hat;
-    gamma_pos_LIS = gamma_prior-gamma_prior*G_hat'*((G_hat*gamma_prior*G_hat'+gamma_obs)\G_hat)*gamma_prior';
-    d_f_Sta(r)=foerstnerDistance(gamma_pos_LIS,gamma_pos,W);
-end
 
-% POD 
-d_f_POD = zeros(1,m);
-for r=1:m
-    K_hat = psi(:,1:r)'*K*psi(:,1:r);
-    G_hat = C*psi(:,1:r)*(K_hat\psi(:,1:r)');
-    G_POD_cell{r}=G_hat;
-    gamma_pos_POD = gamma_prior-gamma_prior*G_hat'*((G_hat*gamma_prior*G_hat'+gamma_obs)\G_hat)*gamma_prior';
-    d_f_POD(r)=foerstnerDistance(gamma_pos_POD,gamma_pos,W);
-end
+
 
 %% Posterior mean
-error_LI=zeros(N_rep,m);
-error_POD=zeros(N_rep,m);
+error_ROM=zeros(N_rep,m);
 error_OLR=zeros(N_rep,m);
-error_Sta = zeros(N_rep,m);
+C2_ROM = zeros(1,m);
+C2_OLR = zeros(1,m);
+
+L_dagger = (S_pr'*S_pr)\S_pr';
 
 for j=1:N_rep
-    mu_full = mu_F+ gamma_pos*G'*(gamma_obs\(Y_mean(:,j)-G*mu_F));
-    mu_full_norm = norm(mu_full);
+    mu_full = mu_f+ gamma_pos*G'*(gamma_obs\(Y_mean(:,j)-G*mu_f));
+    ysam = Y_mean(:,j);
     for r=1:m
-        G_hat = G_LIS_cell{r};
-        mu_LI = mu_F+gamma_prior*G_hat'*((G*gamma_prior*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_F));
-        G_hat = G_Sta_cell{r};
-        mu_Sta = mu_F+gamma_prior*G_hat'*((G*gamma_prior*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_F));
-        G_hat = G_POD_cell{r};
-        mu_POD = mu_F+gamma_prior*G_hat'*((G*gamma_prior*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_F));
+        G_hat = G_ROM_cell{r};
+        mu_LI = mu_f+gamma_prior_f*G_hat'*((G*gamma_prior_f*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_f));
         G_hat = G_OLR_cell{r};
-        mu_OLR = mu_F+gamma_prior*G_hat'*((G*gamma_prior*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_F));
+        mu_OLR = mu_f+gamma_prior_f*G_hat'*((G*gamma_prior_f*G'+gamma_obs)\(Y_mean(:,j)-G_hat*mu_f));
 
-        error_LI(j,r) = norm(mu_full-mu_LI)/mu_full_norm;
-        error_POD(j,r) = norm(mu_full-mu_POD)/mu_full_norm;
-        error_OLR(j,r) = norm(mu_full-mu_OLR)/mu_full_norm;
-        error_Sta(j,r) = norm(mu_full-mu_Sta)/mu_full_norm;
+        error_ROM(j,r) = norm(mu_full-mu_LI,2);
+        
+        error_OLR(j,r) = norm(mu_full-mu_OLR,2);
+
+        %% Bounds
+        i=r;
+        C2_ROM(i)=C1_ROM(i)*norm(G'*(S_obs\(ysam-G*mu_f)),2)+...
+            norm(gamma_pos_ROM{i}*G'/S_obs,2)*norm(L_dagger*mu_f,2)+...
+            norm(gamma_pos_ROM{i}*L_dagger',2)*norm(S_obs\(ysam-G_ROM_cell{i}*mu_f),2);
+
+        C2_OLR(i)=C1_OLR(i)*norm(G'*(S_obs\(ysam-G*mu_f)),2)+...
+            norm(gamma_pos_OLR{i}*G'/S_obs,2)*norm(L_dagger*mu_f,2)+...
+            norm(gamma_pos_OLR{i}*L_dagger',2)*norm(S_obs\(ysam-G_OLR_cell{i}*mu_f),2);
     end
 end
 
-mean_LI = mean(error_LI,1);
-mean_POD = mean(error_POD,1);
+mean_ROM = mean(error_ROM,1);
 mean_OLR = mean(error_OLR,1);
-mean_Sta = mean(error_Sta,1);
 
-%% --- Plot deformed mesh ---
-scale=1000;
 
-%% Posterior plots
-height= 8;
-width = 14.5;
+%% PLOTS
+
+width = 7.25;
+height = 6;
 alpha = 0.25;
-LI_color = (1-alpha)*[0.4660 0.6740 0.1880]+alpha*[1 1 1];
+ROM_color = (1-alpha)*[0.4660 0.6740 0.1880]+alpha*[1 1 1];
 OLR_color = (1-alpha)*[0.8500 0.3250 0.0980]+alpha*[1 1 1];
-alpha=0.00;
-POD_color = (1-alpha)*[0.3010 0.7450 0.9330]+alpha*[1 1 1];
 
-figure
-%tiledlayout(1,2,"TileSpacing","compact","Padding","compact")
-%nexttile;
-semilogy(mean_LI,'Color',LI_color,'LineWidth',2)
-set(gca,'FontSize',24)
+figure;
+
+semilogy(delta,"LineWidth",2)
+set(gca,"FontSize",20)
 box off
-hold on
-semilogy(mean_POD,'--','Color',POD_color,'LineWidth',2)
-semilogy(mean_OLR,'o','Color',OLR_color,'LineWidth',2)
-%semilogy(mean_Sta,'LineWidth',2)
-
-legend('LIS','POD','OLR','State','Location','southwest')
-legend boxoff
-title('Relative posterior mean error','Interpreter','latex','FontSize',36)
-axis([1 m 1e-15 100])
-yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
-xlabel('Approximation rank $r$','Interpreter','latex')
-
-% Second plot
-%ax = nexttile;
-figure
-semilogy(sqrt(d_f_LIS),'Color',LI_color,'LineWidth',2)
-set(gca,'FontSize',24)
-box off
-hold on
-semilogy(sqrt(d_f_POD),'--','Color',POD_color,'LineWidth',2)
-semilogy(sqrt(d_f_Sp),'o','Color',OLR_color,'LineWidth',2)
-%semilogy(sqrt(d_f_Sta),'LineWidth',2)
-%title('F$\ddot{o}$rstner posterior covariance error','Interpreter','latex','FontSize',36)
-title('Posterior covariance error','Interpreter','latex','FontSize',36)
-%ylabel('F$\ddot{o}$rstner distance','Interpreter','latex')
-xlabel('Approximation rank $r$','Interpreter','latex')
-legend('LIS','POD','OLR','State','Location','southwest')
-legend boxoff
-axis([1 m 1e-15 100])
-yticks([10^(-15) 10^(-10) 10^(-5) 1])
+title("Singular values $\delta_i$","Interpreter","latex","FontSize",28)
+xlabel("$i$","Interpreter","latex")
+axis([1 6 1e-1 5*1e1])
+%yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
 
 set(gcf, 'Units', 'inches');
-set(gcf, 'Position', [.5 .5 width height]);
+set(gcf, 'Position', [0.5 0.5 width height]);
 set(gcf, 'PaperUnits', 'inches');
 set(gcf, 'PaperSize', [width height]);
-set(gcf, 'PaperPosition', [0 0 width height]);
 
-%% BOUNDS
+exportgraphics(gcf, 'deltaPlate.pdf', 'ContentType', 'vector');
 
-figure
-tiledlayout(1,2,"TileSpacing","compact","Padding","compact")
-nexttile
-semilogy(bound_LIS,"LineWidth",2)
+fig = figure;
+%fig.Color=[.97 .97 .97];
+semilogy(b_ROM(1:end-1),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+%set(gca,"FontSize",20,"Color",[.97 .97 .97])
 set(gca,"FontSize",20)
+box off
 hold on
-semilogy(pHessLIS,"k--","LineWidth",2)
-legend("Bound","Actual","Interpreter","Latex","Location","southwest")
-title("Preconditioned Hessian bound $p=2$","Interpreter","Latex","FontSize",20)
+semilogy(b_OLR(1:end-1),"o","Color",OLR_color,"LineWidth",2)
+semilogy(HessErr_ROM(1:end),"Color",ROM_color,"LineWidth",2)
+semilogy(HessErr_OLR(1:end),"Color",OLR_color,"LineWidth",2)
+%axis([1 5.1 1e-1 5*1e1])
+axis([1 6 1e-15 5*1e1])
+yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
+title("$S_{\mathrm{obs}}^{-1}(G-\hat{G}(r))S_{\mathrm{pr}}$ error and bound","Interpreter","latex","FontSize",28)
+legend("ROM bound","OLR bound","ROM","OLR","Interpreter","Latex","Location","southwest")
+legend boxoff
+xlabel("Approximation rank $r$","Interpreter","latex")
 
-nexttile;
-semilogy(C_LIS.*bound_LIS,"LineWidth",2)
-set(gca,"FontSize",20)
+set(gcf, 'Units', 'inches');
+set(gcf, 'Position', [0.5 0.5 width height]);
+set(gcf, 'PaperUnits', 'inches');
+set(gcf, 'PaperSize', [width height]);
+
+%set(gcf,'InvertHardcopy','off')
+%print(gcf,'HessPlateZoom5.png','-dpng','-r600')
+
+
+exportgraphics(gcf, 'hessPlate.pdf', 'ContentType', 'vector');
+
+figure;
+%semilogy(mean_ROM,'Color',ROM_color,'LineWidth',2)
+semilogy(C2_ROM(1:end-1).*b_ROM(1:end-1),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+set(gca,'FontSize',20)
+box off
 hold on
-semilogy(p_LIS,"k--","LineWidth",2)
-legend("Bound","Actual","Interpreter","Latex","Location","southwest")
-title("Posterior covariance error for $p=2$","Interpreter","latex","FontSize",20)
+semilogy(C2_OLR(1:end-1).*b_OLR(1:end-1),"o","Color",OLR_color,"LineWidth",2)
+semilogy(mean_ROM(1:end-1),'Color',ROM_color,'LineWidth',2)
+semilogy(mean_OLR(1:end-1),'Color',OLR_color,'LineWidth',2)
+%semilogy(mean_Sta,'LineWidth',2)
 
+legend('ROM bound','OLR bound','ROM','OLR','Location','northwest')
+%legend("ROM","OLR","Location","southwest")
+legend boxoff
+title('$\mu_{\mathrm{pos}}$ error and bound','Interpreter','latex','FontSize',28)
+%title('$\mu_{\mathrm{pos}}$ error','Interpreter','latex','FontSize',28)
+axis([1 5 1e4 1e20])
+%yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15])
+xlabel('Approximation rank $r$','Interpreter','latex')
 
-%% Structure
-% Plot mesh and force vector
+set(gcf, 'Units', 'inches');
+set(gcf, 'Position', [0.5 0.5 width height]);
+set(gcf, 'PaperUnits', 'inches');
+set(gcf, 'PaperSize', [width height]);
 
-figure
+exportgraphics(gcf, 'meanPlate.pdf', 'ContentType', 'vector');
+
+% Second plot
+figure;
+semilogy(C1_ROM(1:end-1).*b_ROM(1:end-1),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+%semilogy(p_ROM,'Color',ROM_color,'LineWidth',2)
+set(gca,'FontSize',20)
+box off
 hold on
+semilogy(C1_OLR(1:end-1).*b_OLR(1:end-1),"o","Color",OLR_color,"LineWidth",2)
+semilogy(p_ROM(1:end-1),'Color',ROM_color,'LineWidth',2)
+semilogy(p_OLR(1:end-1),'Color',OLR_color,'LineWidth',2)
+%semilogy(sqrt(d_f_Sta),'LineWidth',2)
+title('$\Gamma_{\mathrm{pos}}$ error and bound for $p=\infty$','Interpreter','latex','FontSize',28)
+%title('$\Gamma_{\mathrm{pos}}$ error for $p=\infty$','Interpreter','latex','FontSize',28)
+%ylabel('F$\ddot{o}$rstner distance','Interpreter','latex')
+xlabel('Approximation rank $r$','Interpreter','latex')
+legend('ROM bound','OLR bound','ROM','OLR','Location','southwest')
+%legend('ROM','OLR','Location','southwest')
+legend boxoff
+axis([1 5 1e4 1e20])
+%yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15 10^20])
 
-for e = 1:size(elementsFEM,1)
-%for e = 1:1
-    idx = elementsFEM(e,:);
-    
-    x = coordinatesFEM(idx,1);
-    y = coordinatesFEM(idx,2);
-    
-    % close the element polygon
-    x = [x; x(1)];
-    y = [y; y(1)];
-    
-    plot(x,y,'k')
-end
+set(gcf, 'Units', 'inches');
+set(gcf, 'Position', [0.5 0.5 width height]);
+set(gcf, 'PaperUnits', 'inches');
+set(gcf, 'PaperSize', [width height]);
 
-for e = 1:size(elementsFEM,1)
-    idx = elementsFEM(e,:);
-    dofs = elementDofs(e,:);
-    xdofs = dofs(1:2:end);
-    ydofs = dofs(2:2:end);
-    
-    x = coordinatesFEM(idx,1)+scale.*U_full(xdofs);
-    y = coordinatesFEM(idx,2)+scale.*U_full(ydofs);
-    
-    % close the element polygon
-    x = [x; x(1)];
-    y = [y; y(1)];
-    
-    plot(x,y,'r')
-end
-
-
-
-figure
-hold on
-rectangle("Position",[coords_bottom(1,1),coords_bottom(1,2),coords_bottom(end,1)-coords_bottom(1,1),coords_top(1,2)-coords_bottom(1,2)] ...
-    ,"FaceColor",[.75 .75 .75]);
-set(gca,"FontSize",24)
-for e = 1:size(elementsFEM,1)
-%for e = 1:1
-    idx = elementsFEM(e,:);
-    
-    x = coordinatesFEM(idx,1);
-    y = coordinatesFEM(idx,2);
-    
-    % close the element polygon
-    x = [x; x(1)];
-    y = [y; y(1)];
-    
-    plot(x,y,'k')
-end
-for i = 1:size(top_nodes,1)
-    quiver(coords_top(i,1),coords_top(i,2),0,F_full(dofs_topY(i))./mu*5,"r","LineWidth",1.5)
-end
-
-%for i=1:m
-%    plot(m_pos(i,1),m_pos(i,2),'bo',"MarkerSize",6,"LineWidth",1.5)
-%end
-for i=1:m
-    plot(coords_top(m_pos(i),1),coords_top(m_pos(i),2),"bo","MarkerSize",6,"LineWidth",1.5)
-end
-xlabel("Width","Interpreter","latex")
-ylabel("Height","Interpreter","latex")
-
-
-figure
-%tiledlayout(1,2,"TileSpacing","compact","Padding","compact")
-%nexttile
-imagesc(gamma_prior(loc,loc))
-set(gca,"FontSize",24)
-xlabel("Width","Interpreter","latex")
-title("Prior covariance","Interpreter","Latex","FontSize",38)
-
-%ax1=nexttile;
-figure
-imagesc(gamma_pos(loc,loc))
-set(gca,"FontSize",24)
-xlabel("Width","Interpreter","latex")
-title("Posterior covariance","Interpreter","Latex","FontSize",38)
-colorbar
-ax1.CLim=[0 max(max(gamma_prior))];
-
-figure
-plot(mu_F(loc))
-set(gca,"FontSize",20)
-hold on
-plot(mu_pos(loc))
-
+exportgraphics(gcf, 'covPlate.pdf', 'ContentType', 'vector');
 
 function df = foerstnerDistance(gamma1,gamma_pos,W)
     %load LIP_Setup.mat gamma_pos

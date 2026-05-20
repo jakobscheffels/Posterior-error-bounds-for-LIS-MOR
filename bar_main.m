@@ -20,8 +20,9 @@ S_obs=chol(gamma_obs,"lower");
 [delta,V,W,~] = calculateLISBasis();
 %[~,state_samples]=gen_samples(100);
 %save LIS_Basis_Beam.mat V W K mu_f state_samples
-[Q,~]=qr(gamma_prior_f);
-P = Q*Q';
+[u,s,v]=svd(gamma_prior_f);
+t = rank(gamma_prior_f);
+P = u(:,1:t)*u(:,1:t)';
 P_bot = eye(size(P))-P;
 
 %% Mean samples
@@ -40,8 +41,8 @@ C1_ROM = zeros(1,m);
 C1_OLR = zeros(1,m);
 HessErr_ROM = zeros(1,m);
 HessErr_OLR = zeros(1,m);
-b_ROM = eps.*ones(1,m);
-b_OLR = eps.*ones(1,m);
+b_ROM = zeros(1,m);
+b_OLR = zeros(1,m);
 
 for i=1:m
 
@@ -80,6 +81,8 @@ for i=1:m
             norm(Omega(:,i+1:end)*Omega(:,i+1:end)'*(S_obs\C)*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2)+...
             norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2);
         b_OLR(i)=norm(sqrt(Delta(i+1:end,i+1:end)'*Delta(i+1:end,i+1:end)),2);
+    else
+        %b_ROM(i)=max(eps,norm(Omega(:,1:i)*Omega(:,1:i)'*(S_obs\G)*P_bot*K*(V(:,1:i)/R)*sqrt(Delta(1:i,1:i)'*Delta(1:i,1:i)),2)*norm(1,2));
     end
 
 end
@@ -132,86 +135,107 @@ mean_OLR = mean(error_OLR,1);
 
 %% PLOTS
 
-width = 14.5;
+width = 7.25;
 height = 6;
 alpha = 0.25;
 ROM_color = (1-alpha)*[0.4660 0.6740 0.1880]+alpha*[1 1 1];
 OLR_color = (1-alpha)*[0.8500 0.3250 0.0980]+alpha*[1 1 1];
 
-figure
-t = tiledlayout(1,2,"TileSpacing","compact","Padding","compact");
+figure;
 
-nexttile;
 semilogy(delta,"LineWidth",2)
 set(gca,"FontSize",20)
+box off
 title("Singular values $\delta_i$","Interpreter","latex","FontSize",28)
 xlabel("$i$","Interpreter","latex")
-axis([1 10 1e-15 1e2])
-yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
-
-nexttile;
-semilogy(b_ROM,"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
-set(gca,"FontSize",20)
-hold on
-semilogy(b_OLR,"o","Color",OLR_color,"LineWidth",2)
-semilogy(HessErr_ROM,"Color",ROM_color,"LineWidth",2)
-semilogy(HessErr_OLR,"Color",OLR_color,"LineWidth",2)
-axis([1 10 1e-15 1e2])
-yticks([10^(-15) 10^(-10) 10^(-5) 10^0])
-title("$S_{\mathrm{obs}}^{-1}(G-\hat{G}(r))S_{\mathrm{pr}}$ error and bound","Interpreter","latex","FontSize",28)
-legend("ROM bound","OLR bound","ROM","OLR","Interpreter","Latex","Location","southwest")
-legend boxoff
-xlabel("Approximation rank $r$","Interpreter","latex")
+axis([1 10 1e-4 1e1])
+yticks([10^(-4) 10^(-3) 10^(-2) 10^(-1) 10^0])
 
 set(gcf, 'Units', 'inches');
 set(gcf, 'Position', [0.5 0.5 width height]);
 set(gcf, 'PaperUnits', 'inches');
 set(gcf, 'PaperSize', [width height]);
+
+exportgraphics(gcf, 'deltaBar.pdf', 'ContentType', 'vector');
+
+fig=figure;
+fig.Color=[.97 .97 .97];
+semilogy(b_ROM(1:5),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+set(gca,"FontSize",20,"Color",[.97 .97 .97])
+box off
+hold on
+semilogy(b_OLR(1:5),"o","Color",OLR_color,"LineWidth",2)
+semilogy(HessErr_ROM(1:end),"Color",ROM_color,"LineWidth",2)
+semilogy(HessErr_OLR(1:end),"Color",OLR_color,"LineWidth",2)
+axis([1 5.1 1e-4 1e1])
+yticks([10^(-4) 10^(-3) 10^(-2) 10^(-1) 10^0])
+%title("$S_{\mathrm{obs}}^{-1}(G-\hat{G}(r))S_{\mathrm{pr}}$ error and bound","Interpreter","latex","FontSize",28)
+%legend("ROM bound","OLR bound","ROM","OLR","Interpreter","Latex","Location","southwest")
+%legend boxoff
+%xlabel("Approximation rank $r$","Interpreter","latex")
+
+
+%set(gcf, 'Units', 'inches');
+%set(gcf, 'Position', [0.5 0.5 width height]);
+%set(gcf, 'PaperUnits', 'inches');
+%set(gcf, 'PaperSize', [width height]);
+
+set(gcf,'InvertHardcopy','off')
+print(gcf,'HessBarZoom5.png','-dpng','-r300')
 
 exportgraphics(gcf, 'hessBar.pdf', 'ContentType', 'vector');
 
-
-figure
-t = tiledlayout(1,2, 'Padding', 'compact', 'TileSpacing', 'compact');
-
-ax1 = nexttile;
-semilogy(C2_ROM.*b_ROM,"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+figure;
+%semilogy(mean_ROM,'Color',ROM_color,'LineWidth',2)
+semilogy(C2_ROM(1:end-1).*b_ROM(1:end-1),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
 set(gca,'FontSize',20)
 box off
 hold on
-semilogy(C2_OLR.*b_OLR,"o","Color",OLR_color,"LineWidth",2)
-semilogy(mean_ROM,'Color',ROM_color,'LineWidth',2)
-semilogy(mean_OLR,'Color',OLR_color,'LineWidth',2)
+semilogy(C2_OLR(1:end-1).*b_OLR(1:end-1),"o","Color",OLR_color,"LineWidth",2)
+semilogy(mean_ROM(1:end-1),'Color',ROM_color,'LineWidth',2)
+semilogy(mean_OLR(1:end-1),'Color',OLR_color,'LineWidth',2)
 %semilogy(mean_Sta,'LineWidth',2)
 
-legend('ROM bound','OLR bound','ROM','OLR','Location','southwest')
+legend('ROM bound','OLR bound','ROM','OLR','Location','northwest')
+%legend("ROM","OLR","Location","southwest")
 legend boxoff
 title('$\mu_{\mathrm{pos}}$ error and bound','Interpreter','latex','FontSize',28)
-axis([1 10 1e-10 1e15])
-yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15])
+%title('$\mu_{\mathrm{pos}}$ error','Interpreter','latex','FontSize',28)
+axis([1 9 1e0 1e15])
+%yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15])
 xlabel('Approximation rank $r$','Interpreter','latex')
-
-% Second plot
-ax = nexttile;
-semilogy(C1_ROM.*b_ROM,"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
-set(gca,'FontSize',20)
-box off
-hold on
-semilogy(C1_OLR.*b_OLR,"o","Color",OLR_color,"LineWidth",2)
-semilogy(p_ROM,'Color',ROM_color,'LineWidth',2)
-semilogy(p_OLR,'Color',OLR_color,'LineWidth',2)
-%semilogy(sqrt(d_f_Sta),'LineWidth',2)
-title('$\Gamma_{\mathrm{pos}}$ error and bound for $p=\infty$','Interpreter','latex','FontSize',28)
-%ylabel('F$\ddot{o}$rstner distance','Interpreter','latex')
-xlabel('Approximation rank $r$','Interpreter','latex')
-legend('ROM bound','OLR bound','ROM','OLR','Location','southwest')
-legend boxoff
-axis([1 10 1e-10 1e15])
-yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15])
 
 set(gcf, 'Units', 'inches');
 set(gcf, 'Position', [0.5 0.5 width height]);
 set(gcf, 'PaperUnits', 'inches');
 set(gcf, 'PaperSize', [width height]);
 
-exportgraphics(gcf, 'posBar.pdf', 'ContentType', 'vector');
+exportgraphics(gcf, 'meanBar.pdf', 'ContentType', 'vector');
+
+% Second plot
+figure;
+semilogy(C1_ROM(1:end-1).*b_ROM(1:end-1),"x","Color",ROM_color,"LineWidth",2,"MarkerSize",8)
+%semilogy(p_ROM,'Color',ROM_color,'LineWidth',2)
+set(gca,'FontSize',20)
+box off
+hold on
+semilogy(C1_OLR(1:end-1).*b_OLR(1:end-1),"o","Color",OLR_color,"LineWidth",2)
+semilogy(p_ROM(1:end-1),'Color',ROM_color,'LineWidth',2)
+semilogy(p_OLR(1:end-1),'Color',OLR_color,'LineWidth',2)
+%semilogy(sqrt(d_f_Sta),'LineWidth',2)
+title('$\Gamma_{\mathrm{pos}}$ error and bound for $p=\infty$','Interpreter','latex','FontSize',28)
+%title('$\Gamma_{\mathrm{pos}}$ error for $p=\infty$','Interpreter','latex','FontSize',28)
+%ylabel('F$\ddot{o}$rstner distance','Interpreter','latex')
+xlabel('Approximation rank $r$','Interpreter','latex')
+legend('ROM bound','OLR bound','ROM','OLR','Location','southwest')
+%legend('ROM','OLR','Location','southwest')
+legend boxoff
+axis([1 9 1e0 1e15])
+%yticks([10^(-10) 10^(-5) 10^0 10^5 10^10 10^15])
+
+set(gcf, 'Units', 'inches');
+set(gcf, 'Position', [0.5 0.5 width height]);
+set(gcf, 'PaperUnits', 'inches');
+set(gcf, 'PaperSize', [width height]);
+
+exportgraphics(gcf, 'covBar.pdf', 'ContentType', 'vector');
